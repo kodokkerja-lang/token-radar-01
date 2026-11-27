@@ -125,6 +125,7 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  confidence: number;
   model: {
     category_multiple: number;
     growth_pct: number;
@@ -243,6 +244,36 @@ export function impliedValue(
   return { implied, catMult, growthPct, growthMult, maturityMult, chainMult, age };
 }
 
+/**
+ * Confidence: how complete the snapshot's record is for one protocol, on a 0..1 scale.
+ *
+ * Formula: one quarter each for four facts the record either carries or does not:
+ *   +0.25  gecko_id present (the protocol is listed on a price tracker)
+ *   +0.25  listed_at present (the protocol has a known listing date, so its age is real)
+ *   +0.25  change_7d present (the protocol has a measured seven-day move)
+ *   +0.25  tvl_usd above zero (the protocol holds value, not just a name)
+ *
+ * A row with all four scores 1.00; a row with none scores 0.00. Nothing else enters the
+ * number: no price, no category, no chain count, no implied value.
+ *
+ * Confidence is metadata only. It never enters the implied value, the rank, or the
+ * rankable filter — a thin record can still top the board, and a complete record can
+ * still sit at the bottom. It exists so a reader can tell at a glance which rows rest
+ * on a full record and which rest on a thin one.
+ *
+ * One honest consequence: a ranked row is pre-token by construction, so its gecko_id
+ * is always absent and its confidence tops out at 0.75. That is not a bug — a protocol
+ * with no token cannot be listed on a price tracker, and the number says so plainly.
+ */
+export function confidence(p: SnapshotProtocol): number {
+  let n = 0;
+  if (p.gecko_id !== null) n++;
+  if (p.listed_at !== null) n++;
+  if (p.change_7d !== null) n++;
+  if (p.tvl_usd > 0) n++;
+  return n / 4;
+}
+
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 /** A whole word that marks a wrapped or staked product of a token that already trades. */
@@ -327,6 +358,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: 'pre-token',
     age_days: s.age,
     implied_value_usd: s.implied,
+    confidence: confidence(s.p),
     model: {
       category_multiple: s.catMult,
       growth_pct: s.growthPct,
