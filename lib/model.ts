@@ -1,4 +1,16 @@
-// Token Radar's model, version radar-2: one sealed snapshot in, one ranked board out.
+// Token Radar's model, version radar-3: one sealed snapshot in, one ranked board out.
+//
+// radar-3 changes three things radar-2 got wrong, all from the snapshot's own fields:
+//   custodied TVL   Risk Curators, Onchain Capital Allocators and Liquidity Managers hold
+//                   other protocols' vault assets, so their TVL is counted again where the
+//                   assets sit. Their multiples are cut to a fee-on-AUM tier and every such
+//                   row is flagged "custodied TVL" on the board.
+//   stablecoin CDPs CDP and CDP Manager join the set-aside filter, as METHOD.md always
+//                   claimed. A watchlist CDP (USDD) stays for coverage, flagged and cut.
+//   live-token haircut
+//                   A watchlist row that fails the rankable filter, and a derivative market
+//                   of a token that already trades (a dXXX name, e.g. Bittensor dTAO), is
+//                   kept for coverage at a 0.25 haircut with the reason on the row.
 //
 // The board ranks every protocol that records no token and is not, by construction, a product
 // of a token that already trades. The snapshot's watchlist (40 protocols at or above the $50M
@@ -11,7 +23,7 @@
 //   growth multiplier  1 + clamp(change_7d, -60, 120) / 100 * 0.6
 //   maturity           0.6 + min(age_days, 1095) / 1095 * 0.4   (age unknown: 365 days)
 //   chain breadth      1.00 on one chain, 1.05 on two, 1.10 on three or more
-//   implied            max(1, round(tvl_usd * category * growth * maturity * chains))
+//   implied            max(1, round(tvl_usd * category * haircut * growth * maturity * chains))
 //
 // A protocol's token status is what its DefiLlama record says: "records no token" is never
 // "has no token". Live-token protocols are kept apart and shown with their market cap, which is
@@ -67,16 +79,16 @@ export const MODEL: ModelConstants = {
     'Leveraged Farming': 0.28,
     Yield: 0.28,
     'Yield Aggregator': 0.26,
-    CDP: 0.26,
+    CDP: 0.1,
     'Prediction Market': 0.26,
     Options: 0.26,
     'Basis Trading': 0.26,
-    'Risk Curators': 0.26,
-    'Liquidity Manager': 0.26,
+    'Risk Curators': 0.05,
+    'Liquidity Manager': 0.1,
     Farm: 0.26,
     'Interest Rate Derivatives': 0.26,
-    'CDP Manager': 0.26,
-    'Onchain Capital Allocator': 0.22,
+    'CDP Manager': 0.1,
+    'Onchain Capital Allocator': 0.08,
     RWA: 0.22,
     Indexes: 0.22,
     'Uncollateralized Lending': 0.22,
@@ -94,13 +106,20 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
+
+/** The haircut a coverage-only row carries: on the board because the watchlist names it,
+ * not because the model ranks it as a clean pre-token launch. */
+export const COVERAGE_HAIRCUT = 0.25;
+
+/** Categories whose TVL is other protocols' assets under management, counted again at home. */
+export const CUSTODIED_CATEGORIES = new Set(['Risk Curators', 'Onchain Capital Allocator', 'Liquidity Manager']);
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
 
 /** The categories that are, by construction, a product of a token that already trades. */
-export const EXCLUDED_CATEGORIES = new Set(['CEX', 'Bridge', 'Canonical Bridge', 'Cross Chain Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Restaking', 'Stablecoin Wrapper', 'Anchor BTC', 'Decentralized BTC', 'Dual-Token Stablecoin']);
+export const EXCLUDED_CATEGORIES = new Set(['CEX', 'Bridge', 'Canonical Bridge', 'Cross Chain Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Restaking', 'Stablecoin Wrapper', 'Anchor BTC', 'Decentralized BTC', 'Dual-Token Stablecoin', 'CDP', 'CDP Manager']);
 
 /** A farm step: the action, what it costs, and how long it takes. */
 export interface FarmStep {
@@ -123,11 +142,14 @@ export interface BoardRow {
   gecko_id: string | null;
   symbol: string | null;
   token_status: 'pre-token';
+  /** Why this row is discounted or coverage-only, or null for a clean pre-token row. */
+  flag: string | null;
   age_days: number | null;
   implied_value_usd: number;
   confidence: number;
   model: {
     category_multiple: number;
+    haircut_multiplier: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
@@ -150,7 +172,9 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  flag: string | null;
   category_multiple: number;
+  haircut_multiplier: number;
   growth_multiplier: number;
   maturity_multiplier: number;
   chain_multiplier: number;
@@ -231,6 +255,7 @@ export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
+  haircut: number = 1,
 ): { implied: number; catMult: number; growthPct: number; growthMult: number; maturityMult: number; chainMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
@@ -240,7 +265,7 @@ export function impliedValue(
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const catMult = categoryMultiple(protocol.category, model);
   const chainMult = chainMultiplier(protocol.chains, model);
-  const implied = Math.max(1, Math.round(protocol.tvl_usd * catMult * growthMult * maturityMult * chainMult));
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * catMult * haircut * growthMult * maturityMult * chainMult));
   return { implied, catMult, growthPct, growthMult, maturityMult, chainMult, age };
 }
 
@@ -280,6 +305,9 @@ const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 const WRAPPED_WORD = /\b(wrapped|staked|staking)\b/i;
 /** An exchange's name at the start of a protocol name. */
 const EXCHANGE_PREFIX = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/;
+/** A derivative-market name: a lowercase d welded to a live ticker, as in Bittensor dTAO.
+ * The underlying token already trades, so this is a market on it, not a fresh launch. */
+const DERIVATIVE_NAME = /\bd[A-Z]{2,}\b/;
 
 /** Whether a protocol records no token at all. */
 export function isPreToken(p: SnapshotProtocol): boolean {
@@ -298,6 +326,7 @@ export function isRankable(p: SnapshotProtocol): boolean {
   if (VERSIONED.test(p.name)) return false;
   if (WRAPPED_WORD.test(p.name)) return false;
   if (EXCHANGE_PREFIX.test(p.name)) return false;
+  if (DERIVATIVE_NAME.test(p.name)) return false;
   return true;
 }
 
@@ -310,12 +339,32 @@ export function setAsideReason(p: SnapshotProtocol): string | null {
     if (p.category === 'Stablecoin Wrapper') return 'wrapped stablecoin';
     if (p.category === 'Anchor BTC' || p.category === 'Decentralized BTC') return 'bitcoin-pegged product';
     if (p.category === 'Dual-Token Stablecoin') return 'stablecoin system';
+    if (p.category === 'CDP' || p.category === 'CDP Manager') return 'stablecoin system (CDP)';
     return 'liquid-staking receipt';
   }
   if (VERSIONED.test(p.name)) return 'versioned pool of another protocol';
   if (WRAPPED_WORD.test(p.name)) return 'wrapped or staked product';
   if (EXCHANGE_PREFIX.test(p.name)) return 'exchange product';
+  if (DERIVATIVE_NAME.test(p.name)) return 'derivative market of a token that already trades';
   return null;
+}
+
+/**
+ * The discount a board row carries and the words that explain it. A row the filter would
+ * set aside reaches the board only because the watchlist names it: it stays for coverage
+ * at COVERAGE_HAIRCUT, flagged with the set-aside reason. A custodied-TVL row is ranked,
+ * but flagged, because its multiple is already cut to a fee-on-AUM tier. Clean rows: no
+ * flag, no haircut.
+ */
+export function flagFor(p: SnapshotProtocol, onWatchlist: boolean): { flag: string | null; haircut: number } {
+  const reason = setAsideReason(p);
+  if (onWatchlist && reason !== null) {
+    return { flag: `coverage only — ${reason}; the watchlist names it, the model discounts it ${COVERAGE_HAIRCUT}x`, haircut: COVERAGE_HAIRCUT };
+  }
+  if (p.category !== null && CUSTODIED_CATEGORIES.has(p.category)) {
+    return { flag: 'custodied TVL — assets of other protocols under management, counted again where they sit; multiple cut to a fee-on-AUM tier', haircut: 1 };
+  }
+  return { flag: null, haircut: 1 };
 }
 
 /** The snapshot's protocol by slug. */
@@ -338,9 +387,11 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     if (!chosen.has(p.slug) && isRankable(p)) chosen.set(p.slug, p);
   }
 
+  const watchlist = new Set(snapshot.watchlist);
   const scored = [...chosen.values()].map((p) => {
-    const v = impliedValue(p, snapshot.as_of, model);
-    return { p, ...v };
+    const { flag, haircut } = flagFor(p, watchlist.has(p.slug));
+    const v = impliedValue(p, snapshot.as_of, model, haircut);
+    return { p, flag, haircut, ...v };
   });
   scored.sort((a, b) => b.implied - a.implied || b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -356,11 +407,13 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     gecko_id: s.p.gecko_id,
     symbol: s.p.symbol,
     token_status: 'pre-token',
+    flag: s.flag,
     age_days: s.age,
     implied_value_usd: s.implied,
     confidence: confidence(s.p),
     model: {
       category_multiple: s.catMult,
+      haircut_multiplier: s.haircut,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
@@ -425,6 +478,91 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
 }
 
+/** The category family's own rhythm: the weekly action, the second behaviour, and where
+ * points are checked. A lending farm, a prediction farm and a curator farm do not look
+ * alike, so their plans do not read alike; every line still derives from the record. */
+function familyPlan(p: SnapshotProtocol): { weekly: string; second: string; check: string } {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('lend') || c.includes('collateral'))
+    return {
+      weekly: `Each week, top up or partly repay the ${name} position so the market sees a live borrower, not a parked deposit.`,
+      second: `Borrow a small amount against the supply on ${name}, then repay it in full, so the wallet shows both sides of the market.`,
+      check: `Open ${name}'s own points or rewards page and confirm the supply and borrow both registered to your wallet.`,
+    };
+  if (c.includes('dex'))
+    return {
+      weekly: `Each week, add a small amount to the ${name} pool or claim and re-add the trading fees it earned.`,
+      second: `Swap a small amount through ${name} on a different pair than the pool you fund, so the wallet trades as well as provides.`,
+      check: `Open ${name}'s own points or rewards page and confirm the liquidity position, not just the swaps, is counted.`,
+    };
+  if (c.includes('derivative') || c.includes('option') || c.includes('basis'))
+    return {
+      weekly: `Each week, open and close one small ${name} position so the account shows recurring trading volume, not one hedge.`,
+      second: `Trade a second market on ${name} at small size, so the wallet is not a one-pair account.`,
+      check: `Open ${name}'s own points or rewards page and confirm volume, not just margin deposited, is what it counts.`,
+    };
+  if (c.includes('curator') || c.includes('allocator') || c.includes('liquidity manager'))
+    return {
+      weekly: `Each week, check the ${name} vault's allocation and add a small deposit to the vault you already hold.`,
+      second: `Deposit into a second ${name} vault with a different strategy, so the wallet is spread across its book.`,
+      check: `Open ${name}'s own points or rewards page and confirm vault shares held over time, not deposits alone, are counted.`,
+    };
+  if (c.includes('yield') || c.includes('farm'))
+    return {
+      weekly: `Each week, claim the ${name} yield and compound it back into the same position.`,
+      second: `Enter a second ${name} strategy at small size, so the wallet shows more than one vault.`,
+      check: `Open ${name}'s own points or rewards page and confirm the compounded balance is the figure it tracks.`,
+    };
+  if (c.includes('prediction'))
+    return {
+      weekly: `Each week, take one small position in a new ${name} market instead of only holding the first.`,
+      second: `Provide liquidity to a ${name} market as well as trading one, so the wallet does both jobs.`,
+      check: `Open ${name}'s own points or rewards page and confirm settled markets, not open ones, are what it counts.`,
+    };
+  if (c.includes('rwa'))
+    return {
+      weekly: `Each week, check the ${name} asset's yield payment landed and leave it invested.`,
+      second: `Mint a second ${name} asset or tenor at small size, so the wallet holds more than one issue.`,
+      check: `Open ${name}'s own points or rewards page and confirm holding period, not mint size alone, is counted.`,
+    };
+  if (c.includes('insurance'))
+    return {
+      weekly: `Each week, confirm the ${name} policy is still active and note its expiry in the farm log.`,
+      second: `Buy a second, smaller ${name} policy on a different risk, so the wallet is not a one-policy account.`,
+      check: `Open ${name}'s own points or rewards page and confirm active cover days are what it counts.`,
+    };
+  if (c.includes('payment') || c.includes('card'))
+    return {
+      weekly: `Each week, route one ordinary payment through ${name} so the account shows real spending rhythm.`,
+      second: `Use a second ${name} feature, such as a transfer or a top-up, so the wallet does more than spend.`,
+      check: `Open ${name}'s own points or rewards page and confirm settled payments, not balance, are counted.`,
+    };
+  if (c.includes('chain'))
+    return {
+      weekly: `Each week, make one real transaction on ${name} — a swap, a transfer or a mint — from the farm wallet.`,
+      second: `Use a second application on ${name}, so the wallet's history is not a single contract.`,
+      check: `Open ${name}'s own points or rewards page and confirm active weeks, not transaction count alone, are counted.`,
+    };
+  if (c.includes('index'))
+    return {
+      weekly: `Each week, check the ${name} index rebalance and add a small amount after it, not before.`,
+      second: `Hold a second ${name} index or basket at small size, so the wallet is not a one-product account.`,
+      check: `Open ${name}'s own points or rewards page and confirm holding period through a rebalance is counted.`,
+    };
+  if (c.includes('cdp') || c.includes('stable'))
+    return {
+      weekly: `Each week, check the ${name} position's collateral ratio and top it up before it drifts.`,
+      second: `Use the minted asset once inside ${name}'s own ecosystem, so the wallet does more than mint and sit.`,
+      check: `Open ${name}'s own points or rewards page and confirm the position, not the mint alone, is counted.`,
+    };
+  return {
+    weekly: `Each week, repeat the main ${name} action at small size so the wallet shows a rhythm, not a single visit.`,
+    second: `Use a second ${name} feature at small size, so the wallet shows more than one behaviour.`,
+    check: `Open ${name}'s own points or rewards page and confirm your wallet qualifies, and claim only from the link it publishes.`,
+  };
+}
+
 /**
  * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived
  * from the protocol's own record (category, chains, TVL, age), never from a hand-written list.
@@ -434,6 +572,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
+  const family = familyPlan(p);
   return [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
@@ -446,12 +585,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes to set up',
     },
     {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
+      text: family.weekly,
       cost: 'about $2 of gas a week',
       time: '10 minutes a week',
     },
     {
-      text: `Do one more kind of action than the first, such as a swap, a borrow or a governance vote, so the wallet shows more than one behaviour.`,
+      text: family.second,
       cost: 'about $2 of gas',
       time: '10 minutes',
     },
@@ -461,7 +600,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: `${hold} days`,
     },
     {
-      text: `Open the protocol's own points or rewards page and check whether your wallet qualifies, and claim only from the link it publishes.`,
+      text: family.check,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },
@@ -524,7 +663,9 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    flag: row.flag,
     category_multiple: row.model.category_multiple,
+    haircut_multiplier: row.model.haircut_multiplier,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     chain_multiplier: row.model.chain_multiplier,

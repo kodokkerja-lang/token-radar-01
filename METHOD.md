@@ -1,4 +1,4 @@
-# Method — Token Radar, model radar-2
+# Method — Token Radar, model radar-3
 
 Token Radar reads one sealed snapshot of every protocol DefiLlama tracks and answers one question: of the protocols that still record no token, which launches would be worth the most, and how would a farmer position for them?
 
@@ -17,13 +17,21 @@ below the floor, so the board covers early names the floor leaves out.
 
 Each ranked protocol gets one number, its implied launch value in dollars:
 
-    implied = TVL x category multiple x growth multiplier
+    implied = TVL x category multiple x haircut x growth multiplier
                   x maturity multiplier x chain multiplier
 
 The category multiple is a fee-velocity tier: the fastest fee-turning kinds of
 finance — exchanges, lending, derivatives — score 0.30; yield and prediction
-markets 0.26 to 0.28; allocators, real-world assets, and indexes 0.22; anything
-unnamed or unlisted 0.20. Growth is 1 + clamp(change_7d, -60, 120) / 100 x 0.6:
+markets 0.26 to 0.28; real-world assets and indexes 0.22; anything unnamed or
+unlisted 0.20. One tier sits far below the rest on purpose. Risk Curators
+(0.05), Onchain Capital Allocators (0.08) and Liquidity Managers (0.10) hold
+other protocols' vault assets under management: their TVL is the same money
+counted again where it sits, and a token there could only capture a
+management fee on assets under management, never the principal. Every such
+row is flagged "custodied TVL" on the board. CDP protocols score 0.10 for
+the same reason in miniature: a stablecoin system's float is not fee-earning
+principal. The haircut is 1.00 for a clean row and 0.25 for a coverage-only
+row, defined below; the reason is printed on the row. Growth is 1 + clamp(change_7d, -60, 120) / 100 x 0.6:
 up 50 percent in a week scores 1.30, down 60 percent scores 0.64, a missing
 change counts as zero. Maturity runs from 0.60 for a newborn protocol to 1.00
 at three years old, rising linearly; a missing listing date counts as one year
@@ -37,23 +45,21 @@ snapshot alone. Nothing outside the snapshot enters the number.
 A protocol reaches the board only if it records no token and is not, by
 construction, a product of a token that already trades. The filter sets aside
 centralised exchanges, bridges, liquid-staking and restaking receipts,
-wrapped stablecoins, bitcoin-pegged products, stablecoin systems, versioned
-pools, wrapped or staked names, and exchange products. Watchlist members are
-never set aside: the board covers the watchlist in full even where a member
-fails this filter. Live-token protocols are kept apart in their own view,
-shown with their market cap — a fact, not a model.
+wrapped stablecoins, bitcoin-pegged products, stablecoin systems — CDP and
+CDP Manager included — versioned pools, wrapped or staked names, exchange
+products, and derivative markets of a live token (a name like Bittensor
+dTAO, where the underlying TAO already trades). Watchlist members are never
+set aside: the board covers the watchlist in full even where a member fails
+this filter, but such a member is coverage only — it carries the 0.25
+haircut and a flag naming the reason, so USDD the stablecoin system and
+dTAO the derivative market are on the board because the watchlist names
+them, discounted because the model does not rank them as clean launches.
+Live-token protocols are kept apart in their own view, shown with their
+market cap — a fact, not a model.
 
 ## The farm plan
 
-Every row carries a seven-step plan, derived from the protocol's own record — never from a hand-written list:
-
-1. Use a fresh wallet that holds only the funds you plan to farm.
-2. Take one qualifying position in the protocol's main action.
-3. Make one qualifying action each week.
-4. Do one more kind of action than the first, so the wallet shows more than one behaviour.
-5. Hold the position for at least thirty to sixty days.
-6. Check the protocol's own points page, and claim only from its link.
-7. Keep a farm log of the wallet, the dates, and every transaction.
+Every row carries a seven-step plan, derived from the protocol's own record — never from a hand-written list. The skeleton is shared (fresh wallet, one qualifying position, a weekly rhythm, a second behaviour, a thirty-to-sixty-day hold, check points only from the protocol's own link, keep a log), but the weekly action, the second behaviour and the points check are written per category family, because the farms do not look alike: a lending wallet supplies and borrows, a dex wallet provides and swaps, a curator wallet spreads across vaults and watches allocation, a prediction wallet settles markets, an RWA wallet holds through yield payments. A plan that reads the same for a lending market and a prediction market would be a template, not a plan.
 
 Capital is sized from the protocol's own TVL — $50 below $100M, $100 up to
 $1B, $150 up to $5B, $250 above that — and younger protocols get the longer

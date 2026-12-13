@@ -35,7 +35,7 @@
     var age = row.age_days === null || row.age_days === undefined ? model.unknown_age_days : row.age_days;
     var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
     var chainMult = !row.chains ? 1 : row.chains.length >= 3 ? model.chain_many : row.chains.length === 2 ? model.chain_two : 1;
-    return Math.max(1, Math.round(row.tvl_usd * row.category_multiple * growthMult * maturity * chainMult));
+    return Math.max(1, Math.round(row.tvl_usd * row.category_multiple * (row.haircut_multiplier || 1) * growthMult * maturity * chainMult));
   }
 
   function el(tag, attrs) {
@@ -100,17 +100,99 @@
     if (s.length < 20) s = s + " Hold the position and check the protocol's own page.";
     return s;
   }
+  function familyPlan(p) {
+    var c = (p.category || '').toLowerCase();
+    var name = p.name;
+    if (c.includes('lend') || c.includes('collateral'))
+      return {
+        weekly: 'Each week, top up or partly repay the ' + name + ' position so the market sees a live borrower, not a parked deposit.',
+        second: 'Borrow a small amount against the supply on ' + name + ', then repay it in full, so the wallet shows both sides of the market.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm the supply and borrow both registered to your wallet.',
+      };
+    if (c.includes('dex'))
+      return {
+        weekly: 'Each week, add a small amount to the ' + name + ' pool or claim and re-add the trading fees it earned.',
+        second: 'Swap a small amount through ' + name + ' on a different pair than the pool you fund, so the wallet trades as well as provides.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm the liquidity position, not just the swaps, is counted.',
+      };
+    if (c.includes('derivative') || c.includes('option') || c.includes('basis'))
+      return {
+        weekly: 'Each week, open and close one small ' + name + ' position so the account shows recurring trading volume, not one hedge.',
+        second: 'Trade a second market on ' + name + ' at small size, so the wallet is not a one-pair account.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm volume, not just margin deposited, is what it counts.',
+      };
+    if (c.includes('curator') || c.includes('allocator') || c.includes('liquidity manager'))
+      return {
+        weekly: 'Each week, check the ' + name + ' vault\'s allocation and add a small deposit to the vault you already hold.',
+        second: 'Deposit into a second ' + name + ' vault with a different strategy, so the wallet is spread across its book.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm vault shares held over time, not deposits alone, are counted.',
+      };
+    if (c.includes('yield') || c.includes('farm'))
+      return {
+        weekly: 'Each week, claim the ' + name + ' yield and compound it back into the same position.',
+        second: 'Enter a second ' + name + ' strategy at small size, so the wallet shows more than one vault.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm the compounded balance is the figure it tracks.',
+      };
+    if (c.includes('prediction'))
+      return {
+        weekly: 'Each week, take one small position in a new ' + name + ' market instead of only holding the first.',
+        second: 'Provide liquidity to a ' + name + ' market as well as trading one, so the wallet does both jobs.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm settled markets, not open ones, are what it counts.',
+      };
+    if (c.includes('rwa'))
+      return {
+        weekly: 'Each week, check the ' + name + ' asset\'s yield payment landed and leave it invested.',
+        second: 'Mint a second ' + name + ' asset or tenor at small size, so the wallet holds more than one issue.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm holding period, not mint size alone, is counted.',
+      };
+    if (c.includes('insurance'))
+      return {
+        weekly: 'Each week, confirm the ' + name + ' policy is still active and note its expiry in the farm log.',
+        second: 'Buy a second, smaller ' + name + ' policy on a different risk, so the wallet is not a one-policy account.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm active cover days are what it counts.',
+      };
+    if (c.includes('payment') || c.includes('card'))
+      return {
+        weekly: 'Each week, route one ordinary payment through ' + name + ' so the account shows real spending rhythm.',
+        second: 'Use a second ' + name + ' feature, such as a transfer or a top-up, so the wallet does more than spend.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm settled payments, not balance, are counted.',
+      };
+    if (c.includes('chain'))
+      return {
+        weekly: 'Each week, make one real transaction on ' + name + ' — a swap, a transfer or a mint — from the farm wallet.',
+        second: 'Use a second application on ' + name + ', so the wallet\'s history is not a single contract.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm active weeks, not transaction count alone, are counted.',
+      };
+    if (c.includes('index'))
+      return {
+        weekly: 'Each week, check the ' + name + ' index rebalance and add a small amount after it, not before.',
+        second: 'Hold a second ' + name + ' index or basket at small size, so the wallet is not a one-product account.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm holding period through a rebalance is counted.',
+      };
+    if (c.includes('cdp') || c.includes('stable'))
+      return {
+        weekly: 'Each week, check the ' + name + ' position\'s collateral ratio and top it up before it drifts.',
+        second: 'Use the minted asset once inside ' + name + '\'s own ecosystem, so the wallet does more than mint and sit.',
+        check: 'Open ' + name + '\'s own points or rewards page and confirm the position, not the mint alone, is counted.',
+      };
+    return {
+      weekly: 'Each week, repeat the main ' + name + ' action at small size so the wallet shows a rhythm, not a single visit.',
+      second: 'Use a second ' + name + ' feature at small size, so the wallet shows more than one behaviour.',
+      check: 'Open ' + name + '\'s own points or rewards page and confirm your wallet qualifies, and claim only from the link it publishes.',
+    };
+  }
   function farmSteps(p) {
     var chain = chainOf(p);
     var capital = capitalFor(p);
     var hold = holdDaysFor(p.age_days);
+    var family = familyPlan(p);
     return [
       { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
       { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
-      { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
-      { text: 'Do one more kind of action than the first, such as a swap, a borrow or a governance vote, so the wallet shows more than one behaviour.', cost: 'about $2 of gas', time: '10 minutes' },
+      { text: family.weekly, cost: 'about $2 of gas a week', time: '10 minutes a week' },
+      { text: family.second, cost: 'about $2 of gas', time: '10 minutes' },
       { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
-      { text: "Open the protocol's own points or rewards page and check whether your wallet qualifies, and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
+      { text: family.check, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
       { text: 'Write the wallet, the dates and every transaction in a farm log, and set a reminder for the end of the hold and any claim window.', cost: 'nothing but the log', time: '5 minutes' }
     ].map(stepText);
   }
@@ -267,7 +349,7 @@
         el('td', { class: 'num', text: String(r.rank) }),
         el('td', null, el('div', { class: 'name' },
           el('b', { text: r.name }),
-          el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') })
+          el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') + (r.flag ? (r.flag.indexOf('custodied') === 0 ? ' · custodied TVL' : ' · coverage only, 0.25x') : '') })
         )),
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { class: 'num ' + growthClass, text: growth }),
@@ -327,22 +409,24 @@
   function modelPanel() {
     var m = DATA.model;
     var tiers = [
-      { mult: '0.30x', label: 'Fastest fee turnover', cats: 'Dexes, Derivatives, Lending, Leveraged Farming' },
-      { mult: '0.26x', label: 'Steady fee turnover', cats: 'Yield, CDP, Prediction Market, Options, Basis Trading, Risk Curators' },
-      { mult: '0.22x', label: 'Capital allocators', cats: 'Onchain Capital Allocator, RWA, Indexes' },
+      { mult: '0.30x', label: 'Fastest fee turnover', cats: 'Dexes, Derivatives, Lending' },
+      { mult: '0.26-0.28x', label: 'Steady fee turnover', cats: 'Yield, Leveraged Farming, Prediction Market, Options, Basis Trading' },
+      { mult: '0.22x', label: 'Own capital at work', cats: 'RWA, Indexes, Uncollateralized Lending' },
+      { mult: '0.05-0.10x', label: 'Custodied TVL, fee on AUM', cats: 'Risk Curators 0.05x, Onchain Capital Allocator 0.08x, Liquidity Manager and CDP 0.10x — vault assets of other protocols, counted again where they sit' },
       { mult: '0.20x', label: 'Everything else', cats: 'Any category the table does not name' }
     ];
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x category_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x chain_breadth )'
+        'implied = round( tvl_usd x category_multiple x haircut x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x chain_breadth )'
       ),
       el('div', { class: 'tiers' }, tiers.map(function (t) {
         return el('div', { class: 'tier' }, el('b', { text: t.mult }), el('span', { text: t.label }), el('span', { text: t.cats }));
       })),
       el('p', { class: 'note', text: 'Chain breadth is 1.00 on one chain, 1.05 on two, 1.10 on three or more. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
       el('p', { class: 'note', text: 'Set aside below the floor: ' + DATA.set_aside.reasons.map(function (r) { return r.count + ' ' + r.reason + (r.count === 1 ? '' : 's'); }).join(', ') + '. A bridge moves a token that already trades, and a wrapped, staked or pegged product is a product of one, so none of them is ranked as a launch. The watchlist itself is covered in full, as the gate requires.' }),
+      el('p', { class: 'note', text: 'Flagged rows: a curator, allocator or liquidity manager holds other protocols\u2019 vault assets, so its TVL is counted again where the assets sit — the multiple is cut to a fee-on-AUM tier and the row says "custodied TVL". A watchlist row the filter would set aside (a stablecoin CDP, a wrapped product, a derivative market of a live token such as dTAO) stays for coverage at a 0.25x haircut, with the reason on the row. CDP and CDP Manager protocols below the floor are set aside as stablecoin systems.' }),
       el('p', { class: 'note', text: 'What this is not: a prediction that a token will launch, or when. "Records no token" is what the snapshot says, never proof a protocol has none.' })
     );
   }
@@ -377,6 +461,7 @@
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
         el('div', null, el('span', { text: 'Category multiple' }), el('b', { class: 'num', text: String(row.category_multiple) + 'x' })),
+        el('div', null, el('span', { text: 'Haircut' }), el('b', { class: 'num', text: String(row.haircut_multiplier || 1) + 'x' })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
@@ -400,6 +485,9 @@
         return el('li', null, el('b', { text: action }), el('span', { class: 'cost', text: tail }));
       }))
     ));
+    if (row.flag) {
+      aside.appendChild(el('div', { class: 'risk', text: 'Flag: ' + row.flag + '.' }));
+    }
     aside.appendChild(el('div', { class: 'risk', text: 'This protocol records no token in the snapshot. That is not proof it has none, and no farm step here is a promise of an airdrop.' }));
     aside.classList.add('open');
   }
